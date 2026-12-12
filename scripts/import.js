@@ -2,8 +2,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { sql } from "../lib/db.js";
 
-const FEED = "bus";
-const DEFAULT_DIR = path.resolve(import.meta.dirname, "../../gtfs-latvia-lv");
+const DATA_ROOT = path.resolve(import.meta.dirname, "../..");
+const FEEDS = {
+  bus: path.join(DATA_ROOT, "gtfs-latvia-lv"),
+  train: path.join(DATA_ROOT, "gtfs-vivi"),
+};
 const CHUNK_SIZE = 1000;
 
 function readGtfsFile(filePath) {
@@ -132,7 +135,7 @@ function loadTable(dir, { table, file, convert }) {
   return rows;
 }
 
-function insertQueries(table, columns, rows) {
+function insertQueries(feed, table, columns, rows) {
   const allColumns = ["feed", ...columns];
   const width = allColumns.length;
   const queries = [];
@@ -142,7 +145,7 @@ function insertQueries(table, columns, rows) {
     const placeholders = chunk
       .map((_, r) => `(${allColumns.map((_, c) => `$${r * width + c + 1}`).join(", ")})`)
       .join(", ");
-    const params = chunk.flatMap((row) => [FEED, ...row]);
+    const params = chunk.flatMap((row) => [feed, ...row]);
 
     queries.push(sql.query(`INSERT INTO ${table} (${allColumns.join(", ")}) VALUES ${placeholders}`, params));
   }
@@ -150,24 +153,34 @@ function insertQueries(table, columns, rows) {
   return queries;
 }
 
-async function importFeed(dir) {
+async function importFeed(feed, dir) {
+  console.log(`\n=== ${feed} (${dir})`);
   const loaded = TABLES.map((spec) => ({ ...spec, rows: loadTable(dir, spec) }));
 
   const queries = [];
   for (const { table } of loaded) {
-    queries.push(sql.query(`DELETE FROM ${table} WHERE feed = $1`, [FEED]));
+    queries.push(sql.query(`DELETE FROM ${table} WHERE feed = $1`, [feed]));
   }
   for (const { table, columns, rows } of loaded) {
-    queries.push(...insertQueries(table, columns, rows));
+    queries.push(...insertQueries(feed, table, columns, rows));
   }
 
   console.log(`Sending ${queries.length} queries in one transaction...`);
   await sql.transaction(queries);
 
   for (const { table, rows } of loaded) {
-    console.log(`Imported ${rows.length} ${FEED} rows into ${table}`);
+    console.log(`Imported ${rows.length} ${feed} rows into ${table}`);
   }
 }
 
-const dir = process.argv[2] ?? DEFAULT_DIR;
-await importFeed(dir);
+const requested = process.argv.slice(2);
+const feeds = requested.length > 0 ? requested : Object.keys(FEEDS);
+
+const unknown = feeds.filter((feed) => !FEEDS[feed]);
+if (unknown.length > 0) {
+  throw new Error(`Unknown feed: ${unknown.join(", ")}. Use: ${Object.keys(FEEDS).join(", ")}`);
+}
+
+for (const feed of feeds) {
+  await importFeed(feed, FEEDS[feed]);
+}
