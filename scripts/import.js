@@ -122,7 +122,7 @@ function findBadValues(values) {
   return values.some((value) => value === undefined || Number.isNaN(value));
 }
 
-function loadTable(dir, { table, file, convert }) {
+function loadTable(dir, { file, convert }) {
   const rows = readGtfsFile(path.join(dir, file)).map(convert);
 
   const bad = rows.filter(findBadValues);
